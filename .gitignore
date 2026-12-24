@@ -1,0 +1,33 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.douyin-mcp/
+
+.local-test-profile/
+.local-browsers/
+.douyin-profile/
+.docker-profile/
+.login-test-profile/
+.env
+
+# Documentation excluded from this submission.
+/docs/
+
+# Local capture and standalone reference repository.
+/.html
+/douyin_sign/
+
+# Build output and local tooling.
+/dist/
+/build/
+.ruff_cache/
+.coverage
+htmlcov/
+.idea/
+.vscode/
+*.log
+*.har
+*.saz
+.tmp_*

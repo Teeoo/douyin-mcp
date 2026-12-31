@@ -1,0 +1,58 @@
+抖音 MCP — 许可条款 / License Terms
+
+Copyright (c) 2026 douyin-mcp contributors
+
+1. 范围 / Scope
+   本条款适用于本仓库的全部源码、随包资源与文档，包括 src/douyin_mcp/douyin_sign/
+   下随包分发的 JavaScript（其中 bdms_1.0.1.19_fix.js 与 mssdk_payload.json 为抖音
+   线上原样捕获的字节，版权归抖音/字节跳动所有，仅随本项目一并分发）。
+   These terms cover the source, bundled assets and documentation in this
+   repository, including the JavaScript under src/douyin_mcp/douyin_sign/. The
+   captured production artifacts (bdms_1.0.1.19_fix.js, mssdk_payload.json) keep
+   their original rights and are redistributed with the project as-is.
+
+2. 允许 / Permissions
+   在保留本文件与版权声明的前提下，允许任何人免费使用、复制、修改与再分发本项目
+   的副本，用途限于学习、研究与个人测试。
+   Permission is granted, free of charge, to use, copy, modify and redistribute
+   the project, subject to keeping this notice, for study, research and personal
+   testing.
+
+3. 限制 / Restrictions
+   a) 商业用途：不得将本项目或其任何部分用于商业用途，包括但不限于向第三方收费、
+      在商业产品或服务中提供本项目的功能、以及以本项目驱动的商用运营。
+      Commercial use is not permitted, including paid offerings to third parties,
+      use inside commercial products or services, and commercial operations
+      driven by the project.
+   b) 24 小时删除：获取副本者应在取得后 24 小时内删除；确需留存时，留存范围仅限
+      当次学习或验证所需。
+      Each recipient should delete the copy within 24 hours of obtaining it; any
+      retention beyond that should be limited to what the study or verification
+      at hand requires.
+   c) 抖音商标与登录态：本项目不授予抖音、字节跳动及其商标、界面、数据或使用者的
+      任何权利；账号登录状态与数据归各自账号所有者所有。
+      No rights are granted in Douyin, ByteDance or their marks, interfaces,
+      data, or account holders; sessions and data belong to their owners.
+
+4. 第三方 / Third party
+   fastmcp、httpx、playwright、playwright-stealth、py-mini-racer 与 websockets
+   各自按其上游许可提供，不因本条款而改变。
+   fastmcp, httpx, playwright, playwright-stealth, py-mini-racer and websockets
+   remain under their respective upstream licenses.
+
+5. 无担保 / Disclaimer of warranty
+   按「现状」提供，不含任何明示或默示担保，包括适销性、特定用途适用性与不侵权的
+   担保。使用者自行承担使用的全部风险，并自行承担判定适当性与再分发价值的责任。
+   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+   PURPOSE AND NON-INFRINGEMENT. THE ENTIRE RISK AS TO THE QUALITY AND
+   PERFORMANCE OF THE WORK IS WITH THE USER.
+
+6. 责任限制 / Limitation of liability
+   在任何法律理论下，作者或版权持有人均不对因本条款或本项目的直接使用或其他使用
+   而产生的损害承担责任，包括任何直接的、间接的、特殊的、偶然的或惩罚性的损害，
+   即使已被告知发生此类损害的可能性。
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY DIRECT,
+   INDIRECT, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE USE
+   OR INABILITY TO USE THE WORK, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+   DAMAGE.

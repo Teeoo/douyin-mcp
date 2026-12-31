@@ -31,3 +31,6 @@ htmlcov/
 *.har
 *.saz
 .tmp_*
+
+# Reverse-engineering scratch (bundles, disassembly, harnesses).
+/.tmp/

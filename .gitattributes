@@ -1,0 +1,3 @@
+# The bundled JavaScript is byte-exact: the production bdms bundle's sha256 is
+# recorded in douyin_sign/prod_sign.py, so it must survive a checkout untouched.
+src/douyin_mcp/douyin_sign/*.js -text

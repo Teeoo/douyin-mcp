@@ -28,15 +28,21 @@ RUN sed -i "s|http://deb.debian.org|${APT_MIRROR}|g; s|https://deb.debian.org|${
     && echo ${TZ} > /etc/timezone \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
+COPY scripts/check_runtime_imports.py ./scripts/check_runtime_imports.py
 # Keep runtime packages explicit here, including the HTTP client and V8-backed signer runtime.
-RUN python -m pip install "fastmcp>=2.3,<3" "httpx>=0.27,<1" "playwright>=1.50,<2" "playwright-stealth>=2.0,<3" "py-mini-racer>=0.6,<1"
-RUN python -c "import fastmcp, httpx, playwright, playwright_stealth, py_mini_racer; print('Docker runtime dependencies imported successfully')"
+# websockets is in the list too: im.py imports it lazily for the WS transport, so
+# a missing one would mute only that transport instead of the whole server.
+# py-mini-racer ships manylinux1_x86_64 only — on arm64 pip falls back to building
+# V8 from source, so build that image with --platform linux/amd64.
+RUN python -m pip install "fastmcp>=2.3,<3" "httpx>=0.27,<1" "playwright>=1.50,<2" "playwright-stealth>=2.0,<3" "py-mini-racer>=0.6,<1" "websockets>=12,<18"
 RUN python -m playwright install --with-deps chromium \
     && mkdir -p /data \
     && rm -rf /var/lib/apt/lists/*
 
 COPY src ./src
+# Fail the build, not the first start, when a package is missing from the image.
+RUN python scripts/check_runtime_imports.py
 RUN pip install --no-deps .
 
 EXPOSE 8000

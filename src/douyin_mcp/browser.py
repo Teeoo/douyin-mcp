@@ -31,12 +31,43 @@ MAX_CACHE_BYTES = 12_000_000
 CAPTURED_USER_AGENT = _CAPTURED_USER_AGENT
 CAPTURED_SEC_CH_UA = _CAPTURED_SEC_CH_UA
 
+def _display_available() -> bool:
+    """Is there a desktop to draw into?
+
+    Only Posix answers that; Windows and macOS always have a window server, and a
+    container on Linux answers no.
+    """
+    if os.name != "posix":
+        return True
+    return bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
+
+
+def _is_root() -> bool:
+    """Running as uid 0, where Chromium's sandbox cannot start."""
+    try:
+        return os.geteuid() == 0
+    except AttributeError:
+        return False
+
+
+def wants_headless() -> bool:
+    """Headless when configured, otherwise whenever there is nothing to show.
+
+    Containers rarely set the variable, and a headed launch there fails outright —
+    so an unset ``DOUYIN_HEADLESS`` on a display-less host means headless.
+    """
+    configured = (os.getenv("DOUYIN_HEADLESS") or "").strip()
+    if configured:
+        return configured == "1"
+    return not _display_available()
+
+
 def launch_options() -> dict[str, Any]:
     user_agent = os.getenv("DOUYIN_USER_AGENT") or CAPTURED_USER_AGENT
     sec_ch_ua = os.getenv("DOUYIN_SEC_CH_UA") or CAPTURED_SEC_CH_UA
     stealth_enabled = os.getenv("DOUYIN_STEALTH", "1") == "1"
     options: dict[str, Any] = {
-        "headless": os.getenv("DOUYIN_HEADLESS", "0") == "1",
+        "headless": wants_headless(),
         "channel": "chromium",
         "user_agent": user_agent,
         "viewport": CAPTURED_VIEWPORT.copy(),
@@ -49,13 +80,36 @@ def launch_options() -> dict[str, Any]:
         options["extra_http_headers"].pop("sec-ch-ua", None)
         options["extra_http_headers"].pop("sec-ch-ua-mobile", None)
         options["extra_http_headers"].pop("sec-ch-ua-platform", None)
-    if os.getenv("DOUYIN_CONTAINER", "0") == "1":
+    # Root and small /dev/shm both break Chromium in a container, and neither is
+    # visible from the page, so take both on the container flag or on uid 0.
+    if os.getenv("DOUYIN_CONTAINER", "0") == "1" or (_is_root() and os.name == "posix"):
         options["args"].extend(["--no-sandbox", "--disable-dev-shm-usage"])
     proxy_server = os.getenv("DOUYIN_PROXY")
     if proxy_server:
         options["proxy"] = {"server": proxy_server}
         options["ignore_https_errors"] = True
     return options
+
+
+def launch_summary() -> dict[str, Any]:
+    """What the browser will be launched as, for logs and support.
+
+    Headless, sandbox and profile location are the three things that decide
+    whether a container works, and none of them show up in a page.
+    """
+    options = launch_options()
+    return {"headless": options["headless"],
+            "container": os.getenv("DOUYIN_CONTAINER", "0") == "1",
+            "root": _is_root(),
+            "display": os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY") or "",
+            "args": list(options["args"]),
+            "stealth": os.getenv("DOUYIN_STEALTH", "1") == "1",
+            "proxy": os.getenv("DOUYIN_PROXY") or "",
+            "user_agent": "env" if os.getenv("DOUYIN_USER_AGENT") else "captured",
+            "viewport": dict(options["viewport"]),
+            "home": str(HOME),
+            "profile": str(PROFILE),
+            "profile_exists": PROFILE.is_dir()}
 
 async def _apply_captured_api_headers(context: BrowserContext) -> None:
     async def update_api_headers(route) -> None:

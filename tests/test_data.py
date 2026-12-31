@@ -254,10 +254,11 @@ class DataTests(unittest.IsolatedAsyncioTestCase):
                 browser._context, browser._playwright = previous_context, previous_playwright
 
     async def test_browser_modes_only_change_headless_option(self):
-        with patch.dict(os.environ, {"DOUYIN_HEADLESS": "0", "DOUYIN_CONTAINER": "0", "DOUYIN_PROXY": ""}):
-            visible = browser.launch_options()
-        with patch.dict(os.environ, {"DOUYIN_HEADLESS": "1", "DOUYIN_CONTAINER": "0", "DOUYIN_PROXY": ""}):
-            headless = browser.launch_options()
+        with patch.object(browser, "_is_root", lambda: False):
+            with patch.dict(os.environ, {"DOUYIN_HEADLESS": "0", "DOUYIN_CONTAINER": "0", "DOUYIN_PROXY": ""}):
+                visible = browser.launch_options()
+            with patch.dict(os.environ, {"DOUYIN_HEADLESS": "1", "DOUYIN_CONTAINER": "0", "DOUYIN_PROXY": ""}):
+                headless = browser.launch_options()
         self.assertFalse(visible.pop("headless"))
         self.assertTrue(headless.pop("headless"))
         self.assertEqual(visible, headless)
@@ -266,6 +267,43 @@ class DataTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(headless["user_agent"], browser.CAPTURED_USER_AGENT)
         self.assertNotIn("ignore_default_args", headless)
         self.assertNotIn("ignore_https_errors", headless)
+
+    async def test_headless_is_configured_or_inferred_from_the_display(self):
+        with patch.object(browser.os, "name", "posix"):
+            with patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
+                with patch.dict(os.environ, {"DOUYIN_HEADLESS": ""}):
+                    self.assertTrue(browser.wants_headless())
+                with patch.dict(os.environ, {"DISPLAY": ":0"}):
+                    with patch.dict(os.environ, {"DOUYIN_HEADLESS": ""}):
+                        self.assertFalse(browser.wants_headless())
+                with patch.dict(os.environ, {"DOUYIN_HEADLESS": "1"}):
+                    self.assertTrue(browser.wants_headless())
+                with patch.dict(os.environ, {"DISPLAY": ":0", "DOUYIN_HEADLESS": "0"}):
+                    self.assertFalse(browser.wants_headless())
+            with patch.object(browser.os, "name", "nt"):
+                with patch.dict(os.environ, {"DOUYIN_HEADLESS": ""}):
+                    self.assertFalse(browser.wants_headless())
+
+    async def test_root_gets_the_container_flags_even_unconfigured(self):
+        with patch.object(browser, "_is_root", lambda: True):
+            with patch.object(browser.os, "name", "posix"):
+                with patch.dict(os.environ, {"DOUYIN_CONTAINER": "0", "DOUYIN_PROXY": ""}):
+                    options = browser.launch_options()
+        self.assertEqual(options["args"], ["--no-sandbox", "--disable-dev-shm-usage"])
+
+    async def test_launch_summary_reports_the_container_relevant_settings(self):
+        with patch.dict(os.environ, {"DOUYIN_HEADLESS": "1", "DOUYIN_CONTAINER": "1",
+                                     "DOUYIN_STEALTH": "1", "DOUYIN_PROXY": "",
+                                     "DOUYIN_USER_AGENT": ""}):
+            summary = browser.launch_summary()
+        for key in ("headless", "container", "root", "display", "args", "stealth",
+                    "proxy", "user_agent", "viewport", "home", "profile",
+                    "profile_exists"):
+            self.assertIn(key, summary)
+        self.assertTrue(summary["headless"])
+        self.assertTrue(summary["container"])
+        self.assertEqual(summary["user_agent"], "captured")
+        self.assertEqual(summary["viewport"]["width"], browser.CAPTURED_VIEWPORT["width"])
 
     async def test_container_launch_flags_and_proxy_are_separate(self):
         with patch.dict(os.environ, {"DOUYIN_HEADLESS": "1", "DOUYIN_CONTAINER": "1", "DOUYIN_PROXY": "http://127.0.0.1:9000"}):
@@ -469,7 +507,7 @@ class DataTests(unittest.IsolatedAsyncioTestCase):
             result = await server.search_videos.fn("python", offset=0, count=10)
         self.assertEqual(result["source"], "http_api")
         self.assertTrue(result["verification_required"])
-        self.assertFalse(req.await_args.kwargs["sign"])
+        self.assertTrue(req.await_args.kwargs.get("sign", True))
         self.assertEqual(req.await_args.args[0], "/aweme/v1/web/general/search/single/")
 
     async def test_get_homepage_uses_http_module_feed(self):
@@ -488,20 +526,20 @@ class DataTests(unittest.IsolatedAsyncioTestCase):
             result = await server.get_homepage.fn(count=5, refresh_index=2)
         self.assertEqual(result["source"], "http_api")
         self.assertEqual(req.await_args.args[0], "/aweme/v2/web/module/feed/")
-        self.assertFalse(req.await_args.kwargs["sign"])
+        self.assertTrue(req.await_args.kwargs.get("sign", True))
         q = dict(req.await_args.kwargs["query_params"])
         self.assertEqual(q["count"], "5")
         self.assertEqual(q["refresh_index"], "2")
         self.assertNotIn("install_time", q)
 
-    async def test_get_video_detail_calls_multi_detail_unsigned(self):
+    async def test_get_video_detail_calls_multi_detail_signed(self):
         mock_entry = entry('/aweme/v1/web/multi/aweme/detail/', data={
             'status_code': 0, 'aweme_details': [{'aweme_id': '7721332437402747131', 'desc': 'ok'}],
         })
         with patch.object(server, "_direct_api_post_form", AsyncMock(return_value=mock_entry)) as req:
             result = await server.get_video_detail.fn("7721332437402747131")
         self.assertEqual(result["source"], "http_api")
-        self.assertFalse(req.await_args.kwargs["sign"])
+        self.assertTrue(req.await_args.kwargs.get("sign", True))
         self.assertEqual(result["api"]["data"]["aweme_detail"]["aweme_id"], "7721332437402747131")
 
     async def test_session_health_reports_missing_and_stale_without_secrets(self):
@@ -592,7 +630,7 @@ class DataTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["found"])
         self.assertEqual(result["items_returned"], 1)
         self.assertEqual(result["items"][0]["word"], "热搜一")
-        self.assertFalse(req.await_args.kwargs["sign"])
+        self.assertTrue(req.await_args.kwargs.get("sign", True))
         self.assertEqual(req.await_args.args[1], {
             "detail_list": "1", "source": "6", "main_billboard_count": "5",
         })

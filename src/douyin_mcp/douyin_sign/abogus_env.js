@@ -1,0 +1,10 @@
+var __logs=[];
+var console={log:function(){},warn:function(){},error:function(){}};
+var __env = JSON.parse(%%ENV_JSON%%);
+var screen={availWidth:__env.availWidth,availHeight:__env.availHeight,width:__env.width,height:__env.height,colorDepth:24,pixelDepth:24,availLeft:0,availTop:0,sizeWidth:__env.width,sizeHeight:__env.height};
+var location={href:"https://www.douyin.com/",protocol:"https:",host:"www.douyin.com",hostname:"www.douyin.com",pathname:"/",search:"",origin:"https://www.douyin.com"};
+var document={createElement:function(){return {style:{},setAttribute:function(){},getContext:function(){return{}},toDataURL:function(){return""},appendChild:function(){}}},documentElement:{clientWidth:__env.width,clientHeight:__env.height},body:{},addEventListener:function(){},cookie:"",referrer:""};
+var performance={now:function(){return +Date.now()%100000;},timing:{navigationStart:Date.now()-3000,domContentLoadedEventEnd:Date.now()-1500,loadEventEnd:Date.now()-1200}};
+var navigator={userAgent:__env.ua,platform:"Win32",language:__env.lang,nanguages:__env.langs,hardwareConcurrency:__env.cores,deviceMemory:__env.mem,maxTouchPoints:__env.touch,appVersion:"5.0",appName:"Netscape",product:"Gecko",webdriver:false,connection:{effectiveType:"4g",downlink:10,rtt:50},plugins:__env.plugins,mimeTypes:{length:2},userAgentData:__env.uad};
+var window={innerWidth:__env.width,innerHeight:__env.height,outerWidth:__env.width,outerHeight:__env.height,screenX:0,screenY:0,onblur:null,screen:screen,navigator:navigator,location:location,document:document,performance:performance,history:{length:2},setTimeout:function(f){return 1},clearTimeout:function(){},Date:Date,addEventListener:function(){},removeEventListener:function(){}};
+var localStorage={getItem:function(){return null},setItem:function(){},removeItem:function(){}};

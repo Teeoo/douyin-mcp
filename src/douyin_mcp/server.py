@@ -9,11 +9,16 @@ import httpx
 from functools import wraps
 from contextlib import asynccontextmanager
 from time import time
+from typing import Literal
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 from fastmcp import FastMCP
 from .api_session import load_api_session, session_health
-from ._vendor.sign import get_a_bogus
+from .douyin_sign.sign import get_a_bogus
 from .browser import clear_responses, close, current_page, page_at, recent_responses
+from .im import (ImError, TRANSPORTS as IM_TRANSPORTS, cached_user, handle_for_user,
+                 list_messages, resolve_conversation, resolve_user_by_unique_id,
+                 send_message)
+from .im_ui import UiSendError, ui_send
 from .capture_defaults import (
     CAPTURED_HOMEPAGE_FEED_COMMON_ORDER,
     CAPTURED_HOMEPAGE_FEED_MODULE_ID,
@@ -51,7 +56,9 @@ mcp = FastMCP("douyin-mcp", lifespan=browser_lifespan, instructions=(
     "稍后再看、关注列表、评论及回复均直接通过 HTTP 接口读取。作品/收藏/喜欢列表因 Douyin "
     "ArgusSecurityPlugin 强制校验 x-secsdk-web-signature，仍通过浏览器捕获响应。"
     "登录状态保存在本机 ~/.douyin-mcp/api-session.json 与 browser-profile。"
-    "当前版本未实现点赞、评论、关注和发布等写操作。"
+    "写操作目前只有私信发送 send_im_message：默认走 imapi HTTP（回执带服务端消息 id，可确认落地），"
+    "transport='ws' 走 frontier WebSocket（免签名，但只回受理状态）。"
+    "点赞、评论、关注和发布尚未实现。"
 ))
 
 async def _page_text(page, limit: int = 12000) -> dict:
@@ -492,7 +499,7 @@ async def search_videos(keyword: str, offset: int = 0, count: int = 10) -> dict:
         "count": str(count),
         "need_filter_settings": "1" if offset == 0 else "0",
         "list_type": "single",
-    }, referer, sign=False)
+    }, referer)
     payload = entry.get("data") or {}
     nil_info = payload.get("search_nil_info") if isinstance(payload, dict) else None
     verification_required = isinstance(nil_info, dict) and nil_info.get("search_nil_type") == "verify_check"
@@ -517,7 +524,7 @@ async def get_video_detail(url: str) -> dict:
         "aweme_ids": json.dumps([int(aweme_id)], separators=(",", ":")),
         "origin_type": CAPTURED_VIDEO_DETAIL_ORIGIN_TYPE,
         "request_source": CAPTURED_VIDEO_DETAIL_REQUEST_SOURCE,
-    }, referer, common_param_order=CAPTURED_VIDEO_DETAIL_COMMON_PARAM_ORDER, sign=False)
+    }, referer, common_param_order=CAPTURED_VIDEO_DETAIL_COMMON_PARAM_ORDER)
     payload = entry.get("data") or {}
     details = payload.get("aweme_details") or [payload.get("aweme_detail")]
     detail = next((item for item in details
@@ -540,7 +547,7 @@ async def get_user_profile(sec_user_id: str) -> dict:
     entry = await _direct_api_get(route, {"source": "channel_pc_web", "sec_user_id": sec_user_id,
                                           "personal_center_strategy": "1",
                                           "profile_other_record_enable": "1", "land_to": "1"},
-                                  referer, sign=False)
+                                  referer)
     return {"profile_api": _response_result(entry, "other profile",
             "账号可能不可见、登录状态失效或接口要求额外签名。"),
             "source": "http_api", "url": referer}
@@ -550,7 +557,7 @@ async def get_my_profile() -> dict:
     """通过 HTTP 接口读取当前登录账号主页。"""
     route = "/aweme/v1/web/user/profile/self/"
     referer = "https://www.douyin.com/user/self"
-    entry = await _direct_api_get(route, {}, referer, sign=False)
+    entry = await _direct_api_get(route, {}, referer)
     return {"profile_api": _response_result(entry, "self profile",
             "请先调用登录工具完成账号验证。"), "source": "http_api", "url": referer}
 
@@ -600,7 +607,7 @@ async def list_watch_history(max_cursor: str = "0", count: int = 20) -> dict:
     route = "/aweme/v1/web/history/read/"
     entry = await _direct_api_get(route, {"max_cursor": str(max_cursor), "count": str(count)},
                                   "https://www.douyin.com/user/self?showTab=record",
-                                  route_first=True, sign=False)
+                                  route_first=True)
     return {"api": _response_result(entry, "watch history", "请先登录。", count),
             "source": "http_api"}
 
@@ -610,7 +617,7 @@ async def list_watch_later() -> dict:
     route = "/aweme/v1/web/watchlater/list/"
     entry = await _direct_api_get(route,
         {"offset": "0", "list_type": "0", "operate_type": "0"},
-        "https://www.douyin.com/user/self?showTab=watch_later", sign=False)
+        "https://www.douyin.com/user/self?showTab=watch_later")
     return {"api": _response_result(entry, "watch later",
             "请先登录。", 100), "source": "http_api"}
 
@@ -630,7 +637,7 @@ async def list_following(count: int = 20, offset: int = 0) -> dict:
         "sec_user_id": session.account_sec_user_id,
         "offset": str(offset), "min_time": "0", "max_time": "0", "count": str(count),
         "source_type": "4", "gps_access": "0", "address_book_access": "0", "is_top": "1",
-    }, "https://www.douyin.com/follow", sign=False)
+    }, "https://www.douyin.com/follow")
     return {"api": _response_result(entry, "following", "请先登录。", count),
             "source": "http_api"}
 
@@ -713,7 +720,6 @@ async def get_homepage(count: int = 10, refresh_index: int = 1) -> dict:
     entry = await _direct_api_post_form(
         route, {}, CAPTURED_HOMEPAGE_FEED_REFERER,
         query_params=lead + route_query + tail,
-        sign=False,
         extra_headers={"accept": "application/json, text/plain, */*"},
     )
     return {"api": _response_result(entry, "homepage feed",
@@ -774,7 +780,7 @@ async def get_hot_search(limit: int = 50) -> dict:
         "detail_list": "1",
         "source": "6",
         "main_billboard_count": "5",
-    }, referer, sign=False)
+    }, referer)
     raw = entry.get("data") or {}
     board = raw.get("data") if isinstance(raw, dict) else None
     word_list = board.get("word_list") if isinstance(board, dict) else None
@@ -795,6 +801,213 @@ async def get_hot_search(limit: int = 50) -> dict:
         "items_returned": len(items),
         "items": items,
     }
+
+@mcp.tool
+async def get_im_conversation(peer_user_id: str = "", peer_unique_id: str = "") -> dict:
+    """查抖音私信会话，发送前用来确认目标。peer_user_id 与 peer_unique_id 给一个即可。
+
+    ``peer_user_id`` 是对方数字 user_id；``peer_unique_id`` 是抖音号，会先走网页端
+    搜索换成 user_id。会话短 id 由 ``0:1:<对方>:<自己>`` 拼出，conversation_id 与会话
+    token 再向 imapi 的 get_info_list 换取。
+    """
+    if peer_user_id and not peer_user_id.isdigit():
+        raise ValueError("peer_user_id 应为数字 user_id")
+    if not peer_user_id and not peer_unique_id:
+        raise ValueError("需要 peer_user_id（数字），或 peer_unique_id（抖音号）")
+    session = load_api_session()
+    try:
+        target = await resolve_conversation(session, peer_uid=peer_user_id,
+                                           unique_id=peer_unique_id)
+    except ImError as error:
+        raise DouyinApiError(error.kind, str(error), hint=error.hint) from error
+    return {"found": target.resolved, "source": "imapi",
+            "conversation_short_id": target.short_id,
+            "conversation_id": str(target.conversation_id),
+            "peer_user_id": target.peer_uid or peer_user_id,
+            "peer_unique_id": peer_unique_id,
+            "has_conversation_token": bool(target.conversation_token),
+            "hint": ("" if target.resolved else
+                     "会话只解析出短 id，缺少 conversation_id/token，请确认对方 uid。")}
+
+@mcp.tool
+async def list_im_messages(peer_user_id: str = "", peer_unique_id: str = "",
+                           conversation_id: int = 0,
+                           conversation_token: str = "", limit: int = 20) -> dict:
+    """读取抖音私信会话的最近消息，用来确认 send_im_message 是否真的落地。
+
+    ``peer_user_id`` 是数字 user_id，``peer_unique_id`` 是抖音号。回执里没带回
+    ``message_id`` 的发送（WebSocket 通道，或被服务端排入风控的 HTTP 发送）只有在
+    这里出现才算真的存下来了。每条带 ``outgoing``：``true`` 是自己发的、
+    ``false`` 是对方回的，所以确认落地要看 ``outgoing=true`` 的那条，别把对方的回复
+    当成发送成功的证据。返回按时间正序，末尾是最新的。
+    """
+    if peer_user_id and not peer_user_id.isdigit():
+        raise ValueError("peer_user_id 应为数字 user_id")
+    if not peer_user_id and not peer_unique_id and not conversation_id:
+        raise ValueError("需要 peer_user_id、peer_unique_id，或 conversation_id")
+    if not 1 <= limit <= 50:
+        raise ValueError("limit 需在 1 到 50 之间")
+    session = load_api_session()
+    try:
+        messages = await list_messages(session, peer_uid=peer_user_id,
+                                       unique_id=peer_unique_id,
+                                       conversation_id=conversation_id,
+                                       conversation_token=conversation_token, limit=limit)
+    except ImError as error:
+        raise DouyinApiError(error.kind, str(error), hint=error.hint) from error
+    return {"found": bool(messages), "source": "imapi_http",
+            "route": "/v1/message/get_by_conversation",
+            "peer_user_id": peer_user_id, "peer_unique_id": peer_unique_id,
+            "count": len(messages),
+            "messages": [row.as_dict() for row in messages],
+            "hint": "" if messages else "会话里没读到消息（可能都在游标之外）。"}
+
+@mcp.tool
+async def send_im_message(text: str, peer_user_id: str = "", peer_unique_id: str = "",
+                          conversation_id: int = 0, conversation_token: str = "",
+                          transport: Literal["http", "ws", "ui"] = "ui",
+                          wait_seconds: float = 15.0) -> dict:
+    """给指定抖音用户发一条文本私信（写操作）。
+
+    ``transport`` 默认 ``ui``，也是目前唯一稳定落地的通道：驱动浏览器走
+    「全局搜索按 ``sec_uid`` 认领那个人 → 守卫 → 个人页可见的「私信」→ 输入框回车」，
+    落地由会话里的 own 气泡确认（``landed``）。不签 ``a_bogus``，代价是单条约 40–60 秒，
+    且要知道那个人的抖音号（``peer_unique_id``，或缓存里能反查到 ``peer_user_id``
+    的抖音号）；两者都给不出时自动退回 ``http``，实际用的通道读返回值里的 ``transport``。
+
+    目标给一个就够：``peer_unique_id`` 是抖音号，``peer_user_id`` 是对方数字 user_id；
+    ``conversation_id`` + ``conversation_token`` 只在 http/ws 分支有用。抖音号当成
+    user_id 填进 ``peer_user_id`` 会解出一个服务端认的短 id，但消息不会落地。
+
+    ``transport="http"``：POST imapi ``/v1/message/send``，query 带本地签的 ``a_bogus``，
+    回执同步带回服务端消息 id。三个字段一起读：``ok`` 只是顶层回执写了 OK，
+    ``delivered`` 才是真落地（= 带回消息 id）；``ok=true`` 且 ``delivered=false`` 时
+    ``refused=true``，说明被风控拒收（``check.status_code`` 常见 ``8610``，2026-12-30
+    实测约 30 发全中）—— 那时消息没存下来，换 ui 重发或用 ``list_im_messages`` 看
+    ``outgoing=true`` 的那条确认。
+    ``transport="ws"`` 走 frontier WebSocket，整条链路免签名，但回执只有受理状态
+    （``state=3``、``check.status_code=8611``、无消息 id），``delivered`` 为 ``null``。
+
+    ``wait_seconds`` 在 http 分支不只是超时：被拒收时会拿这条的
+    ``client_message_id`` 去读回轮询这么久，结果进 ``confirmed_by_readback``；
+    ui 分支不用它。
+    """
+    if not text or not text.strip():
+        raise ValueError("text 不能为空")
+    if len(text) > 2000:
+        raise ValueError("text 最多 2000 字")
+    if peer_user_id and not peer_user_id.isdigit():
+        raise ValueError("peer_user_id 应为数字 user_id；抖音号请填 peer_unique_id")
+    modes = tuple(IM_TRANSPORTS) + ("ui",)
+    mode = (transport or "ui").strip().lower()
+    if mode not in modes:
+        raise ValueError("transport 只能是 %s" % " 或 ".join(modes))
+    if not peer_user_id and not peer_unique_id and not conversation_id:
+        raise ValueError("需要 peer_user_id、peer_unique_id，或 conversation_id + "
+                         "conversation_token")
+    unique_id = peer_unique_id or (handle_for_user(peer_user_id) if peer_user_id else "")
+    note = ""
+    if mode == "ui" and not unique_id:
+        # Nothing names the person, so the browser has no way to find them.
+        mode, note = "http", "ui 退回 http：没有抖音号，缓存里也反查不到"
+    if not 1 <= wait_seconds <= 120:
+        raise ValueError("wait_seconds 需在 1 到 120 之间")
+    session = load_api_session()
+    if mode == "ui":
+        try:
+            sent = await ui_send(text=text, unique_id=unique_id,
+                                 peer_user_id=peer_user_id or None)
+        except ImError as error:
+            raise DouyinApiError(error.kind, str(error), hint=error.hint) from error
+        row = sent.as_dict()
+        row.update({"source": "browser_ui", "route": "www.douyin.com/search + /user",
+                    "text_length": len(text), "transport": mode, "note": note})
+        return row
+    try:
+        result = await send_message(session, text=text, peer_uid=peer_user_id,
+                                    unique_id=peer_unique_id,
+                                    conversation_id=conversation_id,
+                                    conversation_token=conversation_token,
+                                    transport=mode, wait_seconds=wait_seconds)
+    except ImError as error:
+        raise DouyinApiError(error.kind, str(error), hint=error.hint) from error
+    row = result.as_dict()
+    row.update({
+        "source": "imapi_http" if mode == "http" else "frontier_ws",
+        "route": "/v1/message/send" if mode == "http" else "wss://frontier-im.douyin.com/ws/v2",
+        "text_length": len(text),
+        "transport": mode,
+        "note": note,
+    })
+    return row
+
+@mcp.tool
+async def send_im_batch(handles: list[str], text: str, gap: float = 6.0, rounds: int = 2,
+                        settle: int = 7000) -> dict:
+    """给一批抖音号发同一条文本私信（写操作，浏览器通道）。
+
+    每个目标走与 ``send_im_message(transport="ui")`` 同一条链路，互不影响：一个卡住
+    不会拖死整批。``rounds`` 是重试轮数，只重跑还没落地的；``gap`` 是两条之间的间隔
+    秒数（搜索页连续跳会渲染不全，建议 ≥ 6）。返回每个目标的逐步证据与 ``landed``。
+
+    抖音号先查本地缓存（``~/.douyin-mcp/im-users.json``），没缓存的现解一次。
+    """
+    if not text or not text.strip():
+        raise ValueError("text 不能为空")
+    if len(text) > 2000:
+        raise ValueError("text 最多 2000 字")
+    targets = [str(handle).strip() for handle in (handles or []) if str(handle).strip()]
+    if not targets:
+        raise ValueError("handles 不能为空")
+    if len(targets) > 60:
+        raise ValueError("handles 最多 60 个")
+    if not 0 <= gap <= 60:
+        raise ValueError("gap 需在 0 到 60 秒之间")
+    if not 1 <= rounds <= 4:
+        raise ValueError("rounds 需在 1 到 4 之间")
+
+    rows: dict[str, dict] = {}
+    session = load_api_session()
+    for attempt in range(1, rounds + 1):
+        pending = [handle for handle in targets
+                   if not (rows.get(handle) or {}).get("landed")]
+        if not pending:
+            break
+        for handle in pending:
+            user = cached_user(handle)
+            if user is None:
+                try:
+                    user = await resolve_user_by_unique_id(session, handle, attempts=3,
+                                                          delay=2.0)
+                except Exception:
+                    user = None
+            try:
+                sent = await ui_send(text=text, unique_id=handle,
+                                     peer_user_id=(user.user_id if user else ""),
+                                     settle=settle)
+                rows[handle] = dict(sent.as_dict(), attempts=attempt)
+            except UiSendError as error:
+                rows[handle] = {"handle": handle, "sec_uid": user.sec_uid if user else "",
+                                "peer_user_id": user.user_id if user else "",
+                                "sent": False, "landed": False, "attempts": attempt,
+                                "note": "%s: %s" % (error.step, error.hint)[:80]}
+            except Exception as error:
+                rows[handle] = {"handle": handle, "sec_uid": user.sec_uid if user else "",
+                                "peer_user_id": user.user_id if user else "",
+                                "sent": False, "landed": False, "attempts": attempt,
+                                "note": ("%s: %s" % (type(error).__name__,
+                                                      str(error)[:60]))[:80]}
+            if gap:
+                await asyncio.sleep(gap)
+
+    ordered = [rows[handle] for handle in targets if handle in rows]
+    landed = [row for row in ordered if row.get("landed")]
+    return {"count": len(ordered), "landed": len(landed), "rounds": attempt,
+            "text_length": len(text), "transport": "ui", "source": "browser_ui",
+            "results": ordered,
+            "hint": ("" if len(landed) == len(targets) else
+                     "%d/%d 未落地，未落地的已重试 %d 轮" % (
+                         len(targets) - len(landed), len(targets), rounds))}
 
 @mcp.tool
 def clear_api_cache() -> dict:
